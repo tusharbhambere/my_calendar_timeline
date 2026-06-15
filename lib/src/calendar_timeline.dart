@@ -605,11 +605,16 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
                           element.year == currentDay.year,
                     )
                     .toList();
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: <Widget>[
+                // Keep the day cell (number + dots) tightly wrapped in its own
+                // Column, and place the trailing scroll spacer as a sibling in
+                // the outer Row. Otherwise, on the last day the spacer widens
+                // the Column and the centered dots detach from the day number.
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         DayItem(
                           isSelected: _isSelectedDay(index),
                           dayNumber: currentDay.day,
@@ -635,37 +640,37 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
                           shrinkDayNameFontSize: widget.shrinkDayNameFontSize,
                           shrink: widget.shrink,
                         ),
-                        if (index == _days.length - 1)
-                          // Last element to take space to do scroll to left side
-                          SizedBox(
-                            width: MediaQuery.of(context).size.width -
-                                widget.leftMargin -
-                                65,
+                        if (isPresetDates.isNotEmpty) ...[
+                          const SizedBox(
+                            height: 5,
                           ),
+                          Wrap(
+                            spacing: 3,
+                            runSpacing: 2,
+                            children: isPresetDates
+                                .map(
+                                  (e) => Container(
+                                    margin: const EdgeInsets.only(right: 2),
+                                    width: 10,
+                                    height: 10,
+                                    decoration: const BoxDecoration(
+                                      color: Colors.green,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                        ],
                       ],
                     ),
-                    if (isPresetDates.isNotEmpty) ...[
-                      const SizedBox(
-                        height: 5,
+                    if (index == _days.length - 1)
+                      // Last element to take space to do scroll to left side
+                      SizedBox(
+                        width: MediaQuery.of(context).size.width -
+                            widget.leftMargin -
+                            65,
                       ),
-                      Wrap(
-                        spacing: 3,
-                        runSpacing: 2,
-                        children: isPresetDates
-                            .map(
-                              (e) => Container(
-                                margin: const EdgeInsets.only(right: 2),
-                                width: 10,
-                                height: 10,
-                                decoration: const BoxDecoration(
-                                  color: Colors.green,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                    ],
                   ],
                 );
               },

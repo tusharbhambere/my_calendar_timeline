@@ -1,3 +1,9 @@
+## 1.1.11
+
+* Fix: marked date dot detaching/centering away from the day when the selected
+  day is the last day in the list (e.g. when next dates are disabled). The
+  scroll spacer now sits outside the day cell so the dot stays under the day.
+
 ## 1.1.2 - 14/03/2023
 
 * Minor updates
