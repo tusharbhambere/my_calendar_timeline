@@ -1,3 +1,23 @@
+## 2.0.0
+
+- Migrate library, tests and example to material_ui 1.7.0; require Flutter 3.47+
+  and Dart 3.13+. Update all direct dependencies to current stable releases.
+- Fix inclusive single-day, first-of-month and first-of-year date ranges; normalize
+  time-of-day bounds and use calendar arithmetic across DST transitions.
+- Preserve selection and browsing on unrelated rebuilds; respond to date-bound,
+  predicate, locale and year-row updates. Remove duplicate selected-day highlights.
+- Fix arrow navigation to start from the current visible item and use local
+  viewport constraints and directional insets.
+- Keep years/months lazy, cache date formatters, index event counts once per
+  update, and cap drawn event dots to avoid unbounded cell layout.
+- Add Material theme defaults, keyboard activation, full-date semantics,
+  minimum touch targets, visible weekdays, and text-scale-aware cell sizing.
+- Modernize the example's Android Gradle files, Android exported activity,
+  iOS deployment/lifecycle configuration, and web bootstrap. Add responsive
+  scrolling, system themes, calendar toggles and a reset-to-today action.
+- Add regression, calendar arithmetic, accessibility, lifecycle and example tests,
+  plus pinned-SDK CI with analysis, formatting, tests, web and Android builds.
+
 ## 1.1.11
 
 * Fix: marked date dot detaching/centering away from the day when the selected

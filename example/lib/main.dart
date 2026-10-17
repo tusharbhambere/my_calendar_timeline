@@ -1,117 +1,126 @@
 import 'package:calendar_timeline/calendar_timeline.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() => runApp(const MyApp());
 
 class MyApp extends StatelessWidget {
-  const MyApp({Key? key}) : super(key: key);
+  const MyApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        primarySwatch: Colors.blue,
-      ),
-      home: const HomePage(),
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    title: 'Calendar Timeline',
+    theme: ThemeData(colorSchemeSeed: Colors.teal),
+    darkTheme: ThemeData(
+      colorSchemeSeed: Colors.teal,
+      brightness: Brightness.dark,
+    ),
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    supportedLocales: const [Locale('en'), Locale('es'), Locale('ar')],
+    home: const HomePage(),
+  );
 }
 
 class HomePage extends StatefulWidget {
-  const HomePage({Key? key}) : super(key: key);
+  const HomePage({super.key});
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
+  late final DateTime _today;
   late DateTime _selectedDate;
+  late final List<DateTime> _events;
+  bool _showYears = true;
+  bool _compact = false;
+  int _resetRevision = 0;
 
   @override
   void initState() {
     super.initState();
-    _resetSelectedDate();
-  }
-
-  void _resetSelectedDate() {
-    _selectedDate = DateTime.now().add(const Duration(days: 2));
+    final now = DateTime.now();
+    _today = DateTime(now.year, now.month, now.day);
+    _selectedDate = _today;
+    _events = [
+      _today,
+      DateTime(now.year, now.month, now.day + 2),
+      DateTime(now.year, now.month, now.day + 2),
+      DateTime(now.year, now.month, now.day + 4),
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final locale = Localizations.localeOf(context).toString();
     return Scaffold(
-      backgroundColor: const Color(0xFF333A47),
+      appBar: AppBar(title: const Text('Calendar Timeline')),
       body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                'Calendar Timeline',
-                style: Theme.of(context)
-                    .textTheme
-                    .titleLarge!
-                    .copyWith(color: Colors.tealAccent[100]),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Choose a date', style: theme.textTheme.headlineMedium),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Browse months and years, then select a day. Dots mark dates with events.',
+                  ),
+                  const SizedBox(height: 24),
+                  CalendarTimeline(
+                    key: ValueKey(_resetRevision),
+                    initialDate: _selectedDate,
+                    firstDate: DateTime(_today.year - 1),
+                    lastDate: DateTime(_today.year + 4, 12, 31),
+                    onDateSelected: (date) =>
+                        setState(() => _selectedDate = date),
+                    isContainDots: _events,
+                    showYears: _showYears,
+                    shrink: _compact,
+                    locale: locale,
+                    backIcon: const BackButtonIcon(),
+                    forwardIcon: const Icon(Icons.arrow_forward),
+                  ),
+                  const SizedBox(height: 24),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      DateFormat.yMMMMEEEEd(locale).format(_selectedDate),
+                      style: theme.textTheme.titleLarge,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton.tonalIcon(
+                    onPressed: () => setState(() {
+                      _selectedDate = _today;
+                      _resetRevision++;
+                    }),
+                    icon: const Icon(Icons.today),
+                    label: const Text('Back to today'),
+                  ),
+                  const SizedBox(height: 24),
+                  const Divider(),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Show years'),
+                    value: _showYears,
+                    onChanged: (value) => setState(() => _showYears = value),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Compact calendar'),
+                    value: _compact,
+                    onChanged: (value) => setState(() => _compact = value),
+                  ),
+                ],
               ),
             ),
-            CalendarTimeline(
-              showYears: true,
-              isContainDots: [
-                DateTime.now(),
-                DateTime.now().add(const Duration(days: -2)),
-                DateTime.now().add(const Duration(days: 2)),
-                DateTime.now().add(const Duration(days: 2)),
-                DateTime.now().add(const Duration(days: 2)),
-                DateTime.now().add(const Duration(days: 2)),
-              ],
-              backIcon: const Icon(
-                Icons.arrow_circle_left_outlined,
-                color: Colors.white,
-              ),
-              forwardIcon: const Icon(
-                Icons.arrow_circle_right_outlined,
-                color: Colors.white,
-              ),
-              initialDate: _selectedDate,
-              firstDate: DateTime(2020),
-              lastDate: DateTime.now().add(const Duration(days: 365 * 4)),
-              onDateSelected: (date) => setState(() => _selectedDate = date),
-              leftMargin: 20,
-              monthColor: Colors.white70,
-              dayColor: Colors.teal[200],
-              dayNameColor: const Color(0xFF333A47),
-              activeDayColor: Colors.white,
-              activeBackgroundDayColor: Colors.redAccent[100],
-              dotsColor: const Color(0xFF333A47),
-              locale: 'en',
-            ),
-            const SizedBox(height: 20),
-            Padding(
-              padding: const EdgeInsets.only(left: 16),
-              child: TextButton(
-                style: ButtonStyle(
-                  backgroundColor: WidgetStateProperty.all(Colors.teal[200]),
-                ),
-                child: const Text(
-                  'RESET',
-                  style: TextStyle(color: Color(0xFF333A47)),
-                ),
-                onPressed: () => setState(() => _resetSelectedDate()),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Center(
-              child: Text(
-                'Selected date is $_selectedDate',
-                style: const TextStyle(color: Colors.white),
-              ),
-            )
-          ],
+          ),
         ),
       ),
     );

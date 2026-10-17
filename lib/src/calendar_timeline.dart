@@ -1,24 +1,27 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:calendar_timeline/src/calendar_range.dart';
 import 'package:calendar_timeline/src/day_item.dart';
 import 'package:calendar_timeline/src/month_item.dart';
-import 'package:calendar_timeline/src/util/utils.dart';
+import 'package:calendar_timeline/src/timeline_row.dart';
 import 'package:calendar_timeline/src/year_item.dart';
-import 'package:flutter/material.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
-import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import 'package:material_ui/material_ui.dart';
 
 typedef OnDateSelected = void Function(DateTime);
 
-/// Creates a minimal, small profile calendar to select specific dates.
-/// [initialDate] must not be [null], the same or after [firstDate] and
-/// the same or before [lastDate]. [firstDate] must not be [null].
-/// [lastDate] must not be null and the same or after [firstDate]
+/// A horizontal date picker with inclusive, calendar-only date bounds.
+///
+/// Changing [initialDate] selects and reveals that date. Other parent rebuilds
+/// preserve the user's selection and the month they are browsing. Browsing a
+/// month or year does not select a date or invoke [onDateSelected].
 class CalendarTimeline extends StatefulWidget {
-  CalendarTimeline({
-    Key? key,
-    required this.initialDate,
-    required this.firstDate,
-    required this.lastDate,
+  new({
+    required DateTime initialDate,
+    required DateTime firstDate,
+    required DateTime lastDate,
     required this.onDateSelected,
     this.selectableDayPredicate,
     this.leftMargin = 0,
@@ -43,27 +46,36 @@ class CalendarTimeline extends StatefulWidget {
     this.forwardIcon,
     this.monthHeight,
     this.isContainDots = const [],
-  })  : assert(
-          initialDate.difference(firstDate).inDays >= 0,
-          'initialDate must be on or after firstDate',
-        ),
-        assert(
-          !initialDate.isAfter(lastDate),
-          'initialDate must be on or before lastDate',
-        ),
-        assert(
-          !firstDate.isAfter(lastDate),
-          'lastDate must be on or after firstDate',
-        ),
-        assert(
-          selectableDayPredicate == null || selectableDayPredicate(initialDate),
-          'Provided initialDate must satisfy provided selectableDayPredicate',
-        ),
-        assert(
-          locale == null || dateTimeSymbolMap().containsKey(locale),
-          "Provided locale value doesn't exist",
-        ),
-        super(key: key);
+    super.key,
+  }) : initialDate = CalendarRange.dateOnly(initialDate),
+       firstDate = CalendarRange.dateOnly(firstDate),
+       lastDate = CalendarRange.dateOnly(lastDate) {
+    if (this.firstDate.isAfter(this.lastDate) ||
+        this.initialDate.isBefore(this.firstDate) ||
+        this.initialDate.isAfter(this.lastDate)) {
+      throw ArgumentError('Expected firstDate <= initialDate <= lastDate.');
+    }
+    if (selectableDayPredicate != null &&
+        !selectableDayPredicate!(this.initialDate)) {
+      throw ArgumentError('initialDate must satisfy selectableDayPredicate.');
+    }
+    final dimensions = [
+      height,
+      width,
+      shrinkHeight,
+      shrinkWidth,
+      fontSize,
+      shrinkFontSize,
+      dayNameFontSize,
+      shrinkDayNameFontSize,
+      ?monthHeight,
+    ];
+    if (dimensions.any((value) => !value.isFinite || value <= 0) ||
+        !leftMargin.isFinite ||
+        leftMargin < 0) {
+      throw ArgumentError('Sizes must be finite and positive; margin >= 0.');
+    }
+  }
   final DateTime initialDate;
   final DateTime firstDate;
   final DateTime lastDate;
@@ -100,606 +112,223 @@ class CalendarTimeline extends StatefulWidget {
 }
 
 class _CalendarTimelineState extends State<CalendarTimeline> {
-  final ItemScrollController _controllerYear = ItemScrollController();
-  final ItemScrollController _controllerMonth = ItemScrollController();
-  final ItemScrollController _controllerDay = ItemScrollController();
+  late CalendarRange _range;
+  late CalendarRange _months;
+  late DateTime _selected;
+  late DateTime _displayed;
+  late List<DateTime> _days;
+  late DateFormat _monthFormat;
+  late DateFormat _yearFormat;
+  late DateFormat _monthYearFormat;
+  late DateFormat _weekdayFormat;
+  late DateFormat _fullDateFormat;
+  Map<DateTime, int> _markers = {};
+  String? _locale;
+  var _revision = 0;
 
-  int? _yearSelectedIndex;
-  int? _monthSelectedIndex;
-  int? _daySelectedIndex;
-  late double _scrollAlignment;
-
-  final List<DateTime> _years = [];
-  final List<DateTime> _months = [];
-  final List<DateTime> _days = [];
-  late DateTime _selectedDate;
-
-  late String _locale;
+  @override
+  void initState() {
+    super.initState();
+    // intl installs the bundled symbols synchronously before returning its
+    // completed Future; no network or per-cell initialization is needed.
+    unawaited(initializeDateFormatting());
+    _selected = widget.initialDate;
+    _displayed = _selected;
+    _updateRange();
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _initCalendar();
+    _updateFormats();
   }
 
   @override
   void didUpdateWidget(CalendarTimeline oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.initialDate != _selectedDate ||
+    if (widget.initialDate != oldWidget.initialDate) {
+      _selected = widget.initialDate;
+      _displayed = _selected;
+      _revision++;
+    }
+    if (widget.firstDate != oldWidget.firstDate ||
+        widget.lastDate != oldWidget.lastDate ||
         widget.showYears != oldWidget.showYears) {
-      _initCalendar();
+      _revision++;
     }
+    _updateRange();
+    _updateFormats();
   }
 
-  /// Initializes the calendar. It will be executed every time a new date is selected
-  void _initCalendar() {
-    _locale = widget.locale ?? Localizations.localeOf(context).languageCode;
-    initializeDateFormatting(_locale);
-    _selectedDate = widget.initialDate;
-    if (widget.showYears) {
-      _generateYears();
-      _selectedYearIndex();
-      _moveToYearIndex(_yearSelectedIndex ?? 0);
-    }
-    _generateMonths(_selectedDate);
-    _selectedMonthIndex();
-    _moveToMonthIndex(_monthSelectedIndex ?? 0);
-    _generateDays(_selectedDate);
-    _selectedDayIndex();
-    _moveToDayIndex(_daySelectedIndex ?? 0);
-  }
-
-  /// It will populate the [_years] list with the years between firstDate and lastDate
-  void _generateYears() {
-    _years.clear();
-    var date = widget.firstDate;
-    while (date.isBefore(widget.lastDate)) {
-      _years.add(date);
-      date = DateTime(date.year + 1);
-    }
-  }
-
-  /// It will populate the [_months] list. If [widget.showYears] is true, it will add from January
-  /// to December, unless the selected year is the [widget.firstDate.year] or the [widget.lastDate.year].
-  /// In that case it will only from and up to the allowed months in [widget.firstDate] and [widget.lastDate].
-  /// By default, when [widget.showYears] is false, it will add all months from [widget.firstDate] to
-  /// [widget.lastDate] and all in between
-  void _generateMonths(DateTime? selectedDate) {
-    _months.clear();
-    if (widget.showYears) {
-      final month = selectedDate!.year == widget.firstDate.year
-          ? widget.firstDate.month
-          : 1;
-      var date = DateTime(selectedDate.year, month);
-      while (date.isBefore(DateTime(selectedDate.year + 1)) &&
-          date.isBefore(widget.lastDate)) {
-        _months.add(date);
-        date = DateTime(date.year, date.month + 1);
-      }
-    } else {
-      var date = DateTime(widget.firstDate.year, widget.firstDate.month);
-      while (date.isBefore(widget.lastDate)) {
-        _months.add(date);
-        date = DateTime(date.year, date.month + 1);
-      }
-    }
-  }
-
-  /// It will populate the [_days] list with all the allowed days. Adding all days of the month
-  /// when the [selectedDate.month] is not the first or the last in [widget.firstDate] or [widget.lastDate].
-  /// In that case it will only show the allowed days from and up to the specified in [widget.firstDate]
-  /// and [widget.lastDate]
-  void _generateDays(DateTime? selectedDate) {
-    _days.clear();
-    for (var i = 1; i <= 31; i++) {
-      final day = DateTime(selectedDate!.year, selectedDate.month, i);
-      if (day.difference(widget.firstDate).inDays < 0) continue;
-      if (day.month != selectedDate.month || day.isAfter(widget.lastDate)) {
-        break;
-      }
-      _days.add(day);
-    }
-  }
-
-  void _selectedYearIndex() {
-    _yearSelectedIndex = _years.indexOf(
-      _years.firstWhere(
-        (yearDate) => yearDate.year == _selectedDate.year,
-        orElse: () => _years.isNotEmpty ? _years.first : DateTime.now(),
-      ),
+  void _updateFormats() {
+    final requested =
+        (widget.locale ?? Localizations.localeOf(context).toString())
+            .replaceAll('-', '_');
+    final locale = Intl.verifiedLocale(
+      requested,
+      DateFormat.localeExists,
+      onFailure: (_) => 'en',
     );
+    if (_locale == locale) return;
+    _locale = locale;
+    _monthFormat = DateFormat.MMMM(locale);
+    _yearFormat = DateFormat.y(locale);
+    _monthYearFormat = DateFormat.yMMMM(locale);
+    _weekdayFormat = DateFormat.E(locale);
+    _fullDateFormat = DateFormat.yMMMMEEEEd(locale);
   }
 
-  void _selectedMonthIndex() {
-    if (widget.showYears) {
-      _monthSelectedIndex = _months.indexOf(
-        _months
-            .firstWhere((monthDate) => monthDate.month == _selectedDate.month),
-      );
-    } else {
-      _monthSelectedIndex = _months.indexOf(
-        _months.firstWhere(
-          (monthDate) =>
-              monthDate.year == _selectedDate.year &&
-              monthDate.month == _selectedDate.month,
-        ),
-      );
+  void _updateRange() {
+    _range = CalendarRange(widget.firstDate, widget.lastDate);
+    if (_selected != _range.clamp(_selected) ||
+        widget.selectableDayPredicate?.call(_selected) == false) {
+      _selected = widget.initialDate;
+    }
+    _displayed = _range.clamp(_displayed);
+    _months = widget.showYears ? _range.forYear(_displayed.year) : _range;
+    _days = _range.daysIn(_displayed);
+    _markers = {};
+    for (final date in widget.isContainDots) {
+      final day = CalendarRange.dateOnly(date);
+      _markers.update(day, (count) => count + 1, ifAbsent: () => 1);
     }
   }
 
-  void _selectedDayIndex() {
-    _daySelectedIndex = _days.indexOf(
-      _days.firstWhere((dayDate) => dayDate.day == _selectedDate.day),
-    );
+  void _browse(DateTime date) {
+    setState(() {
+      _displayed = _range.clamp(date);
+      _months = widget.showYears ? _range.forYear(_displayed.year) : _range;
+      _days = _range.daysIn(_displayed);
+    });
   }
 
-  /// Scroll to index year
-  void _moveToYearIndex(int index) {
-    if (_controllerYear.isAttached) {
-      _controllerYear.scrollTo(
-        index: index,
-        alignment: _scrollAlignment,
-        duration: const Duration(milliseconds: 500),
-        curve: Curves.easeIn,
-      );
-    }
-  }
-
-  /// Scroll to index month
-  void _moveToMonthIndex(int index) {
-    if (_controllerMonth.isAttached) {
-      _controllerMonth.scrollTo(
-        index: index,
-        alignment: _scrollAlignment,
-        duration: const Duration(milliseconds: 500),
-        curve: Curves.easeIn,
-      );
-    }
-  }
-
-  /// Scroll to index day
-  void _moveToDayIndex(int index) {
-    if (_controllerDay.isAttached) {
-      _controllerDay.scrollTo(
-        index: index,
-        alignment: _scrollAlignment,
-        duration: const Duration(milliseconds: 500),
-        curve: Curves.easeIn,
-      );
-    }
-  }
-
-  void _onSelectYear(int index) {
-    // Move to selected year
-    _yearSelectedIndex = index;
-    _moveToYearIndex(index);
-
-    // Reset month and day index
-    _monthSelectedIndex = 0;
-    _daySelectedIndex = 0;
-
-    // Regenerate months and days
-    final date = _years[index];
-    if (widget.showYears) {
-      _generateMonths(date);
-      _moveToMonthIndex(0);
-    }
-    _generateDays(date);
-    _moveToDayIndex(0);
-    setState(() {});
-  }
-
-  void _onSelectMonth(int index) {
-    // Move to selected month
-    _monthSelectedIndex = index;
-    _moveToMonthIndex(index);
-
-    // Reset day index
-    _daySelectedIndex = null;
-
-    // Regenerate days
-    _generateDays(_months[index]);
-    _moveToDayIndex(0);
-    setState(() {});
-  }
-
-  void _onSelectDay(int index) {
-    // Move to selected day
-    _daySelectedIndex = index;
-    _moveToDayIndex(index);
-    setState(() {});
-
-    // Notify to callback
-    _selectedDate = _days[index];
-    widget.onDateSelected(_selectedDate);
-  }
-
-  bool _isSelectedDay(int index) =>
-      _monthSelectedIndex != null &&
-      (index == _daySelectedIndex || index == _indexOfDay(_selectedDate));
-
-  int _indexOfDay(DateTime date) {
-    try {
-      return _days.indexOf(
-        _days.firstWhere(
-          (dayDate) =>
-              dayDate.day == date.day &&
-              dayDate.month == date.month &&
-              dayDate.year == date.year,
-        ),
-      );
-    } catch (_) {
-      return -1;
-    }
+  void _select(DateTime date) {
+    if (widget.selectableDayPredicate?.call(date) == false) return;
+    setState(() => _selected = date);
+    widget.onDateSelected(date);
   }
 
   @override
   Widget build(BuildContext context) {
-    _scrollAlignment = widget.leftMargin / MediaQuery.of(context).size.width;
+    final scaler = MediaQuery.textScalerOf(context);
+    final double rowHeight = math.max(48, scaler.scale(20) * 1.2 + 24);
+    final cellHeight = DayItem.minimumHeight(
+      context,
+      height: widget.shrink ? widget.shrinkHeight : widget.height,
+      fontSize: widget.shrink ? widget.shrinkFontSize : widget.fontSize,
+      dayNameFontSize: widget.shrink
+          ? widget.shrinkDayNameFontSize
+          : widget.dayNameFontSize,
+    );
+    final localizations = MaterialLocalizations.of(context);
     return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (widget.showYears) _buildYearList(),
-        _buildMonthList(),
-        _buildDayList(),
-      ],
-    );
-  }
-
-  /// Creates the row with all the years in the calendar. It will only show if
-  /// [widget.showYears] is set to true. It is false by default
-  int _currentYearIndex = 0;
-  Widget _buildYearList() {
-    return SizedBox(
-      key: const Key('ScrollableYearList'),
-      height: 40,
-      child: Row(
-        children: [
-          // Left Scroll Button (1 year back)
-          if (widget.backIcon != null)
-            IconButton(
-              icon: widget.backIcon!,
-              onPressed: () {
-                // Scroll 1 year back, but not below index 0
-                final targetIndex =
-                    (_currentYearIndex - 1).clamp(0, _years.length - 1);
-
-                // Scroll to the target index
-                _controllerYear.scrollTo(
-                  index: targetIndex,
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                );
-
-                // Update the current index
-                setState(() {
-                  _currentYearIndex = targetIndex;
-                });
-              },
-            ),
-          Expanded(
-            child: ScrollablePositionedList.builder(
-              initialScrollIndex: _yearSelectedIndex ?? 0,
-              initialAlignment: _scrollAlignment,
-              itemScrollController: _controllerYear,
-              padding: EdgeInsets.only(left: widget.leftMargin),
-              scrollDirection: Axis.horizontal,
-              itemCount: _years.length,
-              itemBuilder: (BuildContext context, int index) {
-                final currentDate = _years[index];
-                final yearName = DateFormat.y(_locale).format(currentDate);
-
-                return Padding(
-                  padding: const EdgeInsets.only(right: 12, left: 4),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      YearItem(
-                        isSelected: _yearSelectedIndex == index,
-                        name: yearName,
-                        onTap: () => _onSelectYear(index),
-                        color: widget.monthColor,
-                        small: false,
-                        shrink: widget.shrink,
-                      ),
-                      if (index == _years.length - 1)
-                        // Last element to take space to do scroll to left side
-                        SizedBox(
-                          width: MediaQuery.of(context).size.width -
-                              widget.leftMargin -
-                              (yearName.length * 10),
-                        ),
-                    ],
-                  ),
-                );
-              },
+      children: [
+        if (widget.showYears)
+          TimelineRow(
+            key: ValueKey('years-$_revision'),
+            itemCount: _range.yearCount,
+            initialIndex: _displayed.year - _range.first.year,
+            height: rowHeight,
+            margin: widget.leftMargin,
+            backIcon: widget.backIcon,
+            forwardIcon: widget.forwardIcon,
+            previousTooltip: localizations.previousPageTooltip,
+            nextTooltip: localizations.nextPageTooltip,
+            itemBuilder: (context, index) => Padding(
+              padding: const EdgeInsetsDirectional.only(end: 12),
+              child: YearItem(
+                name: _yearFormat.format(_range.yearAt(index)),
+                isSelected: _range.first.year + index == _displayed.year,
+                small: false,
+                shrink: widget.shrink,
+                color: widget.monthColor,
+                onTap: () => _browse(_range.yearAt(index)),
+              ),
             ),
           ),
-          // Right Scroll Button (1 year forward)
-          if (widget.forwardIcon != null)
-            IconButton(
-              icon: widget.forwardIcon!,
-              onPressed: () {
-                // Scroll 1 year forward, but not beyond the last index
-                final targetIndex =
-                    (_currentYearIndex + 1).clamp(0, _years.length - 1);
-
-                // Scroll to the target index
-                _controllerYear.scrollTo(
-                  index: targetIndex,
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                );
-
-                // Update the current index
-                setState(() {
-                  _currentYearIndex = targetIndex;
-                });
-              },
-            ),
-        ],
-      ),
-    );
-  }
-
-  /// Creates the row with all the months in the calendar. If [widget.showYears] is set to true
-  /// it will only show the months allowed in the selected year. By default it will show all
-  /// months in the calendar and the small version of [YearItem] for each year in between
-  int _currentMonthIndex = 15;
-  Widget _buildMonthList() {
-    return SizedBox(
-      height: widget.monthHeight ?? 30,
-      child: Row(
-        children: [
-          // Left Scroll Button (1 month back)
-          if (widget.backIcon != null)
-            IconButton(
-              icon: widget.backIcon!,
-              onPressed: () {
-                // Scroll 1 month back, but not below index 0
-                final targetIndex =
-                    (_currentMonthIndex - 1).clamp(0, _months.length - 1);
-
-                // Scroll to the target index
-                _controllerMonth.scrollTo(
-                  index: targetIndex,
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                );
-
-                // Update the current index
-                setState(() {
-                  _currentMonthIndex = targetIndex;
-                });
-              },
-            ),
-          Expanded(
-            child: ScrollablePositionedList.builder(
-              initialScrollIndex: _monthSelectedIndex ?? 0,
-              initialAlignment: _scrollAlignment,
-              itemScrollController: _controllerMonth,
-              padding: EdgeInsets.only(left: widget.leftMargin),
-              scrollDirection: Axis.horizontal,
-              itemCount: _months.length,
-              itemBuilder: (BuildContext context, int index) {
-                final currentDate = _months[index];
-                final monthName = DateFormat.MMMM(_locale).format(currentDate);
-
-                return Padding(
-                  padding: const EdgeInsets.only(right: 12, left: 4),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: <Widget>[
-                      if (widget.firstDate.year != currentDate.year &&
-                          currentDate.month == 1 &&
-                          !widget.showYears)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 10),
-                          child: YearItem(
-                            name: DateFormat.y(_locale).format(currentDate),
-                            color: widget.monthColor,
-                            onTap: () {},
-                            shrink: widget.shrink,
-                          ),
-                        ),
-                      MonthItem(
-                        isSelected: _monthSelectedIndex == index,
-                        name: monthName,
-                        onTap: () => _onSelectMonth(index),
+        TimelineRow(
+          key: ValueKey('months-$_revision-${_months.first.year}'),
+          itemCount: _months.monthCount,
+          initialIndex: _months.monthIndex(_displayed),
+          height: math.max(widget.monthHeight ?? 48, rowHeight),
+          margin: widget.leftMargin,
+          backIcon: widget.backIcon,
+          forwardIcon: widget.forwardIcon,
+          previousTooltip: localizations.previousMonthTooltip,
+          nextTooltip: localizations.nextMonthTooltip,
+          itemBuilder: (context, index) {
+            final month = _months.monthAt(index);
+            return Padding(
+              padding: const EdgeInsetsDirectional.only(end: 12),
+              child: Row(
+                children: [
+                  if (!widget.showYears && month.month == 1 && index > 0)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 10),
+                      child: YearItem(
+                        name: _yearFormat.format(month),
                         color: widget.monthColor,
                         shrink: widget.shrink,
-                        activeColor: widget.activeBackgroundDayColor,
+                        onTap: () {},
                       ),
-                      if (index == _months.length - 1)
-                        // Last element to take space to do scroll to left side
-                        SizedBox(
-                          width: MediaQuery.of(context).size.width -
-                              widget.leftMargin -
-                              (monthName.length * 10),
-                        ),
-                    ],
-                  ),
-                );
-              },
-            ),
-          ),
-          // Right Scroll Button (1 month forward)
-          if (widget.forwardIcon != null)
-            IconButton(
-              icon: widget.forwardIcon!,
-              onPressed: () {
-                // Scroll 1 month forward, but not beyond the last index
-                final targetIndex =
-                    (_currentMonthIndex + 1).clamp(0, _months.length - 1);
-
-                // Scroll to the target index
-                _controllerMonth.scrollTo(
-                  index: targetIndex,
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                );
-
-                // Update the current index
-                setState(() {
-                  _currentMonthIndex = targetIndex;
-                });
-              },
-            ),
-        ],
-      ),
-    );
-  }
-
-  int _currentIndex = 10;
-
-  /// Creates the row with the day of the [selectedDate.month]. If the
-  /// [selectedDate.year] && [selectedDate.month] is the [widget.firstDate] or [widget.lastDate]
-  /// the days show will be the available
-  Widget _buildDayList() {
-    return SizedBox(
-      height: widget.shrink ? widget.shrinkHeight : widget.height + 20,
-      child: Row(
-        children: [
-          // Left Scroll Button (2 days back)
-          if (widget.backIcon != null)
-            IconButton(
-              icon: widget.backIcon!,
-              onPressed: () {
-                // Scroll 2 days back, but not below index 0
-                final targetIndex =
-                    (_currentIndex - 2).clamp(0, _days.length - 1);
-
-                // Scroll to the target index
-                _controllerDay.scrollTo(
-                  index: targetIndex,
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                );
-
-                // Update the current index
-                setState(() {
-                  _currentIndex = targetIndex;
-                });
-              },
-            ),
-          Expanded(
-            child: ScrollablePositionedList.builder(
-              itemScrollController: _controllerDay,
-              initialScrollIndex: _daySelectedIndex ?? 0,
-              initialAlignment: _scrollAlignment,
-              scrollDirection: Axis.horizontal,
-              itemCount: _days.length,
-              padding: EdgeInsets.only(left: widget.leftMargin, right: 6),
-              itemBuilder: (BuildContext context, int index) {
-                final currentDay = _days[index];
-                final shortName =
-                    DateFormat.E(_locale).format(currentDay).capitalize();
-                final isPresetDates = widget.isContainDots
-                    .where(
-                      (element) =>
-                          element.day == currentDay.day &&
-                          element.month == currentDay.month &&
-                          element.year == currentDay.year,
-                    )
-                    .toList();
-                // Keep the day cell (number + dots) tightly wrapped in its own
-                // Column, and place the trailing scroll spacer as a sibling in
-                // the outer Row. Otherwise, on the last day the spacer widens
-                // the Column and the centered dots detach from the day number.
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        DayItem(
-                          isSelected: _isSelectedDay(index),
-                          dayNumber: currentDay.day,
-                          shortName: shortName.length > 3
-                              ? shortName.substring(0, 3)
-                              : shortName,
-                          onTap: () => _onSelectDay(index),
-                          available: widget.selectableDayPredicate == null ||
-                              widget.selectableDayPredicate!(currentDay),
-                          dayColor: widget.dayColor,
-                          activeDayColor: widget.activeDayColor,
-                          activeDayBackgroundColor:
-                              widget.activeBackgroundDayColor,
-                          dotsColor: widget.dotsColor,
-                          dayNameColor: widget.dayNameColor,
-                          height: widget.height,
-                          width: widget.width,
-                          shrinkHeight: widget.shrinkHeight,
-                          shrinkWidth: widget.shrinkWidth,
-                          fontSize: widget.fontSize,
-                          shrinkFontSize: widget.shrinkFontSize,
-                          dayNameFontSize: widget.dayNameFontSize,
-                          shrinkDayNameFontSize: widget.shrinkDayNameFontSize,
-                          shrink: widget.shrink,
-                        ),
-                        if (isPresetDates.isNotEmpty) ...[
-                          const SizedBox(
-                            height: 5,
-                          ),
-                          Wrap(
-                            spacing: 3,
-                            runSpacing: 2,
-                            children: isPresetDates
-                                .map(
-                                  (e) => Container(
-                                    margin: const EdgeInsets.only(right: 2),
-                                    width: 10,
-                                    height: 10,
-                                    decoration: const BoxDecoration(
-                                      color: Colors.green,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                          ),
-                        ],
-                      ],
                     ),
-                    if (index == _days.length - 1)
-                      // Last element to take space to do scroll to left side
-                      SizedBox(
-                        width: MediaQuery.of(context).size.width -
-                            widget.leftMargin -
-                            65,
-                      ),
-                  ],
-                );
-              },
-            ),
+                  MonthItem(
+                    name: _monthFormat.format(month),
+                    semanticLabel: _monthYearFormat.format(month),
+                    isSelected: index == _months.monthIndex(_displayed),
+                    color: widget.monthColor,
+                    activeColor: widget.activeBackgroundDayColor,
+                    shrink: widget.shrink,
+                    onTap: () => _browse(month),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        TimelineRow(
+          key: ValueKey(
+            'days-$_revision-${_displayed.year}-${_displayed.month}',
           ),
-          // Right Scroll Button (7 days forward)
-          if (widget.forwardIcon != null)
-            IconButton(
-              icon: widget.forwardIcon!,
-              onPressed: () {
-                // Scroll 7 days forward, but not beyond the last index
-                final targetIndex =
-                    (_currentIndex + 7).clamp(0, _days.length - 1);
-
-                // Scroll to the target index
-                _controllerDay.scrollTo(
-                  index: targetIndex,
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                );
-
-                // Update the current index
-                setState(() {
-                  _currentIndex = targetIndex;
-                });
-              },
-            ),
-        ],
-      ),
+          itemCount: _days.length,
+          initialIndex: _days.contains(_selected)
+              ? _days.indexOf(_selected)
+              : 0,
+          height: cellHeight + 20,
+          margin: widget.leftMargin,
+          backIcon: widget.backIcon,
+          forwardIcon: widget.forwardIcon,
+          previousTooltip: localizations.previousPageTooltip,
+          nextTooltip: localizations.nextPageTooltip,
+          itemBuilder: (context, index) {
+            final day = _days[index];
+            return DayItem(
+              dayNumber: day.day,
+              shortName: _weekdayFormat.format(day),
+              semanticLabel: _fullDateFormat.format(day),
+              eventCount: _markers[day] ?? 0,
+              isSelected: day == _selected,
+              available: widget.selectableDayPredicate?.call(day) ?? true,
+              onTap: () => _select(day),
+              dayColor: widget.dayColor,
+              activeDayColor: widget.activeDayColor,
+              activeDayBackgroundColor: widget.activeBackgroundDayColor,
+              dotsColor: widget.dotsColor,
+              dayNameColor: widget.dayNameColor,
+              height: widget.height,
+              width: widget.width,
+              shrinkHeight: widget.shrinkHeight,
+              shrinkWidth: widget.shrinkWidth,
+              fontSize: widget.fontSize,
+              shrinkFontSize: widget.shrinkFontSize,
+              dayNameFontSize: widget.dayNameFontSize,
+              shrinkDayNameFontSize: widget.shrinkDayNameFontSize,
+              shrink: widget.shrink,
+            );
+          },
+        ),
+      ],
     );
   }
 }

@@ -76,3 +76,6 @@ build/
 
 # FVM
 .fvm/
+# Generated native build files
+**/ios/Flutter/ephemeral/
+**/android/.kotlin/

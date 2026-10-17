@@ -1,19 +1,22 @@
 name: calendar_timeline
 description: A horizontal date picker that takes up little screen space, so we
   can always have it visible, and that facilitates use with one hand.
-version: 1.1.11
-homepage: https://github.com/ikicodedev/calendar_timeline
+version: 2.0.0
+homepage: https://github.com/tusharbhambere/my_calendar_timeline
+repository: https://github.com/tusharbhambere/my_calendar_timeline
 
 environment:
-  sdk: '>=2.12.0 <4.0.0'
+  sdk: ^3.13.0
+  flutter: '>=3.47.0'
 
 dependencies:
   flutter:
     sdk: flutter
-  intl: ">=0.18.1"
+  intl: ^0.20.3
+  material_ui: ^1.7.0
   scrollable_positioned_list: ^0.3.8
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  very_good_analysis: ">=5.1.0"
+  very_good_analysis: ^11.0.0

@@ -1,21 +1,14 @@
-// ignore_for_file: must_be_immutable
+import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
+import 'package:material_ui/material_ui.dart';
 
-/// Creates a Widget representing the day.
+/// A keyboard-accessible day cell with an optional bounded event indicator.
 class DayItem extends StatelessWidget {
-  const DayItem({
-    Key? key,
+  const new({
     required this.dayNumber,
     required this.shortName,
     required this.onTap,
-    this.isSelected = false,
-    this.dayColor,
-    this.activeDayColor,
-    this.activeDayBackgroundColor,
-    this.available = true,
-    this.dotsColor,
-    this.dayNameColor,
     required this.height,
     required this.width,
     required this.shrinkHeight,
@@ -24,12 +17,23 @@ class DayItem extends StatelessWidget {
     required this.shrinkFontSize,
     required this.dayNameFontSize,
     required this.shrinkDayNameFontSize,
+    this.isSelected = false,
+    this.dayColor,
+    this.activeDayColor,
+    this.activeDayBackgroundColor,
+    this.available = true,
+    this.dotsColor,
+    this.dayNameColor,
     this.shrink = false,
-  }) : super(key: key);
+    this.semanticLabel,
+    this.eventCount = 0,
+    super.key,
+  });
+
   final int dayNumber;
   final String shortName;
   final bool isSelected;
-  final Function onTap;
+  final VoidCallback onTap;
   final Color? dayColor;
   final Color? activeDayColor;
   final Color? activeDayBackgroundColor;
@@ -45,94 +49,154 @@ class DayItem extends StatelessWidget {
   final double dayNameFontSize;
   final double shrinkDayNameFontSize;
   final bool shrink;
+  final String? semanticLabel;
 
-  GestureDetector _buildDay(BuildContext context) {
-    final textStyle = TextStyle(
-      color: available
-          ? dayColor ?? Theme.of(context).colorScheme.secondary
-          : dayColor?.withOpacity(0.5) ??
-              Theme.of(context).colorScheme.secondary.withOpacity(0.5),
-      fontSize: shrink ? shrinkFontSize : fontSize,
-      height: 0.8,
-    );
-    final selectedStyle = TextStyle(
-      color: activeDayColor ?? Colors.white,
-      fontSize: shrink ? shrinkFontSize : fontSize,
-      fontWeight: FontWeight.bold,
-      height: 0.8,
-    );
+  /// Number of events; at most three dots are drawn. The full count is exposed
+  /// as the semantic value for assistive technology.
+  final int eventCount;
 
-    return GestureDetector(
-      onTap: available ? onTap as void Function()? : null,
-      child: Container(
-        decoration: isSelected
-            ? BoxDecoration(
-                color: activeDayBackgroundColor ??
-                    Theme.of(context).colorScheme.secondary,
-                borderRadius: BorderRadius.circular(100),
-              )
-            : const BoxDecoration(color: Colors.transparent),
-        height: shrink ? shrinkHeight : height,
-        width: shrink ? shrinkWidth : width,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: <Widget>[
-            if (isSelected)
-              Column(
-                children: [
-                  SizedBox(height: shrink ? 6 : 7),
-                  if (!shrink) _buildDots(),
-                  SizedBox(height: shrink ? 6 : 7),
-                ],
-              )
-            else
-              SizedBox(height: shrink ? 12 : 19),
-            Center(
-              child: Text(
-                dayNumber.toString(),
-                style: isSelected ? selectedStyle : textStyle,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                shortName,
-                style: TextStyle(
-                  color: isSelected
-                      ? dayNameColor ?? activeDayColor ?? Colors.white
-                      : Colors.transparent,
-                  fontWeight: FontWeight.bold,
-                  fontSize: shrink ? shrinkDayNameFontSize : dayNameFontSize,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+  static double minimumHeight(
+    BuildContext context, {
+    required double height,
+    required double fontSize,
+    required double dayNameFontSize,
+  }) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return math.max(
+      math.max(48, height),
+      scaler.scale(fontSize) * 1.2 + scaler.scale(dayNameFontSize) * 1.2 + 32,
     );
   }
 
-  Widget _buildDots() {
-    final dot = Container(
-      height: 5,
-      width: 5,
-      decoration: BoxDecoration(
-        color: dotsColor ?? activeDayColor ?? Colors.white,
-        shape: BoxShape.circle,
+  static double _textWidth(BuildContext context, String text, TextStyle style) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
       ),
-    );
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [dot, dot],
-    );
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
   }
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: available ? SystemMouseCursors.click : SystemMouseCursors.basic,
-      child: _buildDay(context),
+    final colors = Theme.of(context).colorScheme;
+    final foreground = isSelected
+        ? activeDayColor ?? colors.onPrimary
+        : dayColor ?? colors.onSurface;
+    final effectiveFontSize = shrink ? shrinkFontSize : fontSize;
+    final nameSize = shrink ? shrinkDayNameFontSize : dayNameFontSize;
+    final cellHeight = minimumHeight(
+      context,
+      height: shrink ? shrinkHeight : height,
+      fontSize: effectiveFontSize,
+      dayNameFontSize: nameSize,
+    );
+    final dayStyle = TextStyle(
+      color: available ? foreground : foreground.withValues(alpha: 0.38),
+      fontSize: effectiveFontSize,
+      height: 1.2,
+      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+    );
+    final nameStyle = TextStyle(
+      color: isSelected
+          ? dayNameColor ?? foreground
+          : foreground.withValues(alpha: available ? 1 : 0.38),
+      fontSize: nameSize,
+      height: 1.2,
+      fontWeight: FontWeight.bold,
+    );
+    final number = MaterialLocalizations.of(context).formatDecimal(dayNumber);
+    final double cellWidth = math.max(
+      math.max(48, shrink ? shrinkWidth : width),
+      math.max(
+            _textWidth(context, number, dayStyle),
+            _textWidth(context, shortName, nameStyle),
+          ) +
+          16,
+    );
+    return Semantics(
+      container: true,
+      button: true,
+      selected: isSelected,
+      enabled: available,
+      label: semanticLabel ?? '$shortName $dayNumber',
+      value: eventCount > 0
+          ? MaterialLocalizations.of(context).formatDecimal(eventCount)
+          : null,
+      sortKey: OrdinalSortKey(dayNumber.toDouble()),
+      onTap: available ? onTap : null,
+      child: ExcludeSemantics(
+        child: SizedBox(
+          width: cellWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(100),
+                  onTap: available ? onTap : null,
+                  child: Container(
+                    height: cellHeight,
+                    width: cellWidth,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? activeDayBackgroundColor ?? colors.primary
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(100),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        if (isSelected)
+                          _Dots(count: 2, color: dotsColor ?? foreground),
+                        Text(number, style: dayStyle),
+                        Text(shortName, style: nameStyle),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (eventCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: _Dots(
+                    count: math.min(eventCount, 3),
+                    color: dotsColor ?? colors.primary,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
+}
+
+class _Dots extends StatelessWidget {
+  const new({required this.count, required this.color});
+  final int count;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (var index = 0; index < count; index++)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Container(
+            width: 5,
+            height: 5,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+        ),
+    ],
+  );
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 abstract class ParamFactory {
   // int
@@ -50,10 +50,7 @@ abstract class ParamFactory {
     }
   }
 
-  static bool isContainerWithDecoration(
-    Widget widget,
-    Decoration decoration,
-  ) {
+  static bool isContainerWithDecoration(Widget widget, Decoration decoration) {
     if (widget is! Container || widget.decoration == null) return false;
 
     return widget.decoration == decoration;
