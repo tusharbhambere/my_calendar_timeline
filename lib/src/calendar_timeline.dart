@@ -157,6 +157,9 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
       _years.add(date);
       date = DateTime(date.year + 1);
     }
+    // firstDate == lastDate (or an inverted range) used to leave this empty,
+    // which made `_selectedYearIndex` -1 and the scroll buttons' clamp throw.
+    if (_years.isEmpty) _years.add(DateTime(widget.firstDate.year));
   }
 
   /// It will populate the [_months] list. If [widget.showYears] is true, it will add from January
@@ -202,12 +205,12 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
   }
 
   void _selectedYearIndex() {
-    _yearSelectedIndex = _years.indexOf(
-      _years.firstWhere(
-        (yearDate) => yearDate.year == _selectedDate.year,
-        orElse: () => _years.isNotEmpty ? _years.first : DateTime.now(),
-      ),
+    final index = _years.indexWhere(
+      (yearDate) => yearDate.year == _selectedDate.year,
     );
+    // Never keep a negative index: ScrollablePositionedList builds
+    // `initialScrollIndex` directly and `_years[-1]` throws a RangeError.
+    _yearSelectedIndex = index < 0 ? 0 : index;
   }
 
   void _selectedMonthIndex() {
@@ -363,7 +366,7 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
               onPressed: () {
                 // Scroll 1 year back, but not below index 0
                 final targetIndex =
-                    (_currentYearIndex - 1).clamp(0, _years.length - 1);
+                    (_currentYearIndex - 1).clamp(0, _years.isEmpty ? 0 : _years.length - 1);
 
                 // Scroll to the target index
                 _controllerYear.scrollTo(
@@ -380,13 +383,19 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
             ),
           Expanded(
             child: ScrollablePositionedList.builder(
-              initialScrollIndex: _yearSelectedIndex ?? 0,
+              initialScrollIndex: (_yearSelectedIndex ?? 0).clamp(
+                0,
+                _years.isEmpty ? 0 : _years.length - 1,
+              ),
               initialAlignment: _scrollAlignment,
               itemScrollController: _controllerYear,
               padding: EdgeInsets.only(left: widget.leftMargin),
               scrollDirection: Axis.horizontal,
               itemCount: _years.length,
               itemBuilder: (BuildContext context, int index) {
+                if (index < 0 || index >= _years.length) {
+                  return const SizedBox.shrink();
+                }
                 final currentDate = _years[index];
                 final yearName = DateFormat.y(_locale).format(currentDate);
 
@@ -424,7 +433,7 @@ class _CalendarTimelineState extends State<CalendarTimeline> {
               onPressed: () {
                 // Scroll 1 year forward, but not beyond the last index
                 final targetIndex =
-                    (_currentYearIndex + 1).clamp(0, _years.length - 1);
+                    (_currentYearIndex + 1).clamp(0, _years.isEmpty ? 0 : _years.length - 1);
 
                 // Scroll to the target index
                 _controllerYear.scrollTo(
